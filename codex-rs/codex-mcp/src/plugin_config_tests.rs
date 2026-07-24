@@ -3,6 +3,7 @@ use super::PluginMcpServerParseError;
 use super::parse_executor_plugin_mcp_config;
 use super::parse_plugin_mcp_config;
 use codex_config::DEFAULT_MCP_SERVER_ENVIRONMENT_ID;
+use codex_config::McpOAuthClientRegistration;
 use codex_config::McpServerConfig;
 use codex_config::McpServerEnvVar;
 use codex_config::McpServerOAuthConfig;
@@ -87,6 +88,7 @@ fn declared_placement_preserves_local_plugin_normalization() {
         scopes: None,
         oauth: Some(McpServerOAuthConfig {
             client_id: Some("client-id".to_string()),
+            client_registration: McpOAuthClientRegistration::Auto,
         }),
         oauth_resource: None,
         tools: HashMap::new(),

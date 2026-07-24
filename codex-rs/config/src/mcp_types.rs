@@ -119,12 +119,49 @@ impl AsRef<str> for McpServerEnvVar {
 }
 
 /// OAuth client settings used when Codex launches an MCP OAuth flow.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, JsonSchema)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default, JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub struct McpServerOAuthConfig {
     /// Explicit OAuth client identifier to present during authorization and token exchange.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
+
+    /// Strategy used to obtain an OAuth client identifier when `client_id` is unset.
+    #[serde(
+        default,
+        skip_serializing_if = "McpOAuthClientRegistration::is_default"
+    )]
+    pub client_registration: McpOAuthClientRegistration,
+}
+
+/// OAuth client-registration strategy for an HTTP MCP server.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum McpOAuthClientRegistration {
+    /// Prefer CIMD when the authorization server supports public native clients, otherwise use DCR.
+    #[default]
+    Auto,
+    /// Require a Codex-hosted Client ID Metadata Document.
+    Cimd,
+    /// Require Dynamic Client Registration.
+    Dcr,
+}
+
+impl McpOAuthClientRegistration {
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+impl fmt::Display for McpOAuthClientRegistration {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let value = match self {
+            Self::Auto => "auto",
+            Self::Cimd => "cimd",
+            Self::Dcr => "dcr",
+        };
+        f.write_str(value)
+    }
 }
 
 /// Authentication flow Codex attempts after resolving an HTTP MCP server's
@@ -231,6 +268,14 @@ impl McpServerConfig {
         self.oauth
             .as_ref()
             .and_then(|oauth| oauth.client_id.as_deref())
+    }
+
+    pub fn oauth_client_registration(&self) -> McpOAuthClientRegistration {
+        self.oauth
+            .as_ref()
+            .map_or(McpOAuthClientRegistration::Auto, |oauth| {
+                oauth.client_registration
+            })
     }
 }
 

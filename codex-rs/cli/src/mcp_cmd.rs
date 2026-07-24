@@ -7,6 +7,7 @@ use anyhow::anyhow;
 use anyhow::bail;
 use clap::ArgGroup;
 use codex_config::types::AppToolApproval;
+use codex_config::types::McpOAuthClientRegistration;
 use codex_config::types::McpServerConfig;
 use codex_config::types::McpServerOAuthConfig;
 use codex_config::types::McpServerTransportConfig;
@@ -22,12 +23,10 @@ use codex_exec_server::EnvironmentManager;
 use codex_login::AuthManager;
 use codex_mcp::McpOAuthLoginSupport;
 use codex_mcp::McpRuntimeContext;
-use codex_mcp::ResolvedMcpOAuthScopes;
 use codex_mcp::compute_auth_statuses;
 use codex_mcp::discover_supported_scopes;
 use codex_mcp::oauth_login_support;
 use codex_mcp::resolve_oauth_scopes;
-use codex_mcp::should_retry_without_scopes;
 use codex_protocol::protocol::McpAuthStatus;
 use codex_rmcp_client::delete_oauth_tokens;
 use codex_rmcp_client::perform_oauth_login;
@@ -143,9 +142,35 @@ pub struct AddMcpStreamableHttpArgs {
     #[arg(long = "oauth-client-id", value_name = "CLIENT_ID", requires = "url")]
     pub oauth_client_id: Option<String>,
 
+    /// OAuth client-registration strategy for this MCP server.
+    #[arg(
+        long = "oauth-client-registration",
+        value_enum,
+        value_name = "AUTO|CIMD|DCR",
+        requires = "url"
+    )]
+    pub oauth_client_registration: Option<McpOAuthClientRegistrationArg>,
+
     /// Optional OAuth resource parameter to include during MCP login.
     #[arg(long = "oauth-resource", value_name = "RESOURCE", requires = "url")]
     pub oauth_resource: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum McpOAuthClientRegistrationArg {
+    Auto,
+    Cimd,
+    Dcr,
+}
+
+impl From<McpOAuthClientRegistrationArg> for McpOAuthClientRegistration {
+    fn from(value: McpOAuthClientRegistrationArg) -> Self {
+        match value {
+            McpOAuthClientRegistrationArg::Auto => Self::Auto,
+            McpOAuthClientRegistrationArg::Cimd => Self::Cimd,
+            McpOAuthClientRegistrationArg::Dcr => Self::Dcr,
+        }
+    }
 }
 
 #[derive(Debug, clap::Parser)]
@@ -206,60 +231,6 @@ impl McpCli {
     }
 }
 
-/// Preserve compatibility with servers that still expect the legacy empty-scope
-/// OAuth request. If a discovered-scope request is rejected by the provider,
-/// retry the login flow once without scopes.
-#[allow(clippy::too_many_arguments)]
-async fn perform_oauth_login_retry_without_scopes(
-    name: &str,
-    url: &str,
-    store_mode: codex_config::types::OAuthCredentialsStoreMode,
-    keyring_backend_kind: codex_config::types::AuthKeyringBackendKind,
-    http_headers: Option<HashMap<String, String>>,
-    env_http_headers: Option<HashMap<String, String>>,
-    resolved_scopes: &ResolvedMcpOAuthScopes,
-    oauth_client_id: Option<&str>,
-    oauth_resource: Option<&str>,
-    callback_port: Option<u16>,
-    callback_url: Option<&str>,
-) -> Result<()> {
-    match perform_oauth_login(
-        name,
-        url,
-        store_mode,
-        keyring_backend_kind,
-        http_headers.clone(),
-        env_http_headers.clone(),
-        &resolved_scopes.scopes,
-        oauth_client_id,
-        oauth_resource,
-        callback_port,
-        callback_url,
-    )
-    .await
-    {
-        Ok(()) => Ok(()),
-        Err(err) if should_retry_without_scopes(resolved_scopes, &err) => {
-            println!("OAuth provider rejected discovered scopes. Retrying without scopes…");
-            perform_oauth_login(
-                name,
-                url,
-                store_mode,
-                keyring_backend_kind,
-                http_headers,
-                env_http_headers,
-                &[],
-                oauth_client_id,
-                oauth_resource,
-                callback_port,
-                callback_url,
-            )
-            .await
-        }
-        Err(err) => Err(err),
-    }
-}
-
 async fn validate_profile_v2_migration(
     config_overrides: &CliConfigOverrides,
     loader_overrides: LoaderOverrides,
@@ -297,7 +268,7 @@ async fn run_add(config_overrides: &CliConfigOverrides, add_args: AddArgs) -> Re
         .await
         .with_context(|| format!("failed to load MCP servers from {}", codex_home.display()))?;
 
-    let (transport, oauth_client_id, oauth_resource) = match transport_args {
+    let (transport, oauth_client_id, client_registration, oauth_resource) = match transport_args {
         AddMcpTransportArgs {
             stdio: Some(stdio), ..
         } => {
@@ -321,6 +292,7 @@ async fn run_add(config_overrides: &CliConfigOverrides, add_args: AddArgs) -> Re
                     cwd: None,
                 },
                 None,
+                McpOAuthClientRegistration::Auto,
                 None,
             )
         }
@@ -330,6 +302,7 @@ async fn run_add(config_overrides: &CliConfigOverrides, add_args: AddArgs) -> Re
                     url,
                     bearer_token_env_var,
                     oauth_client_id,
+                    oauth_client_registration,
                     oauth_resource,
                 }),
             ..
@@ -341,6 +314,9 @@ async fn run_add(config_overrides: &CliConfigOverrides, add_args: AddArgs) -> Re
                 env_http_headers: None,
             },
             oauth_client_id,
+            oauth_client_registration
+                .map(McpOAuthClientRegistration::from)
+                .unwrap_or_default(),
             oauth_resource,
         ),
         AddMcpTransportArgs { .. } => bail!("exactly one of --command or --url must be provided"),
@@ -360,11 +336,12 @@ async fn run_add(config_overrides: &CliConfigOverrides, add_args: AddArgs) -> Re
         enabled_tools: None,
         disabled_tools: None,
         scopes: None,
-        oauth: oauth_client_id
-            .clone()
-            .map(|client_id| McpServerOAuthConfig {
-                client_id: Some(client_id),
-            }),
+        oauth: (oauth_client_id.is_some() || !client_registration.is_default()).then(|| {
+            McpServerOAuthConfig {
+                client_id: oauth_client_id.clone(),
+                client_registration,
+            }
+        }),
         oauth_resource: oauth_resource.clone(),
         tools: HashMap::new(),
     };
@@ -387,15 +364,16 @@ async fn run_add(config_overrides: &CliConfigOverrides, add_args: AddArgs) -> Re
                 /*configured_scopes*/ None,
                 oauth_config.discovered_scopes.clone(),
             );
-            perform_oauth_login_retry_without_scopes(
+            perform_oauth_login(
                 &name,
                 &oauth_config.url,
                 config.mcp_oauth_credentials_store_mode,
                 config.auth_keyring_backend_kind(),
                 oauth_config.http_headers,
                 oauth_config.env_http_headers,
-                &resolved_scopes,
+                &resolved_scopes.scopes,
                 oauth_client_id.as_deref(),
+                client_registration,
                 oauth_resource.as_deref(),
                 config.mcp_oauth_callback_port,
                 config.mcp_oauth_callback_url.as_deref(),
@@ -482,15 +460,16 @@ async fn run_login(config_overrides: &CliConfigOverrides, login_args: LoginArgs)
     let resolved_scopes =
         resolve_oauth_scopes(explicit_scopes, server.scopes.clone(), discovered_scopes);
 
-    perform_oauth_login_retry_without_scopes(
+    perform_oauth_login(
         &name,
         &url,
         config.mcp_oauth_credentials_store_mode,
         config.auth_keyring_backend_kind(),
         http_headers,
         env_http_headers,
-        &resolved_scopes,
+        &resolved_scopes.scopes,
         server.oauth_client_id(),
+        server.oauth_client_registration(),
         server.oauth_resource.as_deref(),
         config.mcp_oauth_callback_port,
         config.mcp_oauth_callback_url.as_deref(),

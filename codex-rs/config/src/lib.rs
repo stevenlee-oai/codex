@@ -122,6 +122,7 @@ pub use mcp_requirements::McpServerRequirement;
 pub use mcp_requirements::McpServerValueMatcher;
 pub use mcp_types::AppToolApproval;
 pub use mcp_types::DEFAULT_MCP_SERVER_ENVIRONMENT_ID;
+pub use mcp_types::McpOAuthClientRegistration;
 pub use mcp_types::McpServerAuth;
 pub use mcp_types::McpServerConfig;
 pub use mcp_types::McpServerDisabledReason;

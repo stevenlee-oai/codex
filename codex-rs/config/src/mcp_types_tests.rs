@@ -330,8 +330,49 @@ fn deserialize_streamable_http_server_config_with_oauth_client_id() {
         cfg.oauth,
         Some(McpServerOAuthConfig {
             client_id: Some("eci-prd-pub-codex-123".to_string()),
+            client_registration: McpOAuthClientRegistration::Auto,
         })
     );
+}
+
+#[test]
+fn deserialize_streamable_http_server_config_with_oauth_client_registration() {
+    let cfg: McpServerConfig = toml::from_str(
+        r#"
+            url = "https://example.com/mcp"
+
+            [oauth]
+            client_registration = "dcr"
+        "#,
+    )
+    .expect("should deserialize http config with oauth client registration");
+
+    assert_eq!(
+        cfg.oauth,
+        Some(McpServerOAuthConfig {
+            client_id: None,
+            client_registration: McpOAuthClientRegistration::Dcr,
+        })
+    );
+    assert_eq!(
+        cfg.oauth_client_registration(),
+        McpOAuthClientRegistration::Dcr
+    );
+}
+
+#[test]
+fn deserialize_streamable_http_server_config_rejects_invalid_oauth_client_registration() {
+    let error = toml::from_str::<McpServerConfig>(
+        r#"
+            url = "https://example.com/mcp"
+
+            [oauth]
+            client_registration = "dynamic"
+        "#,
+    )
+    .expect_err("invalid oauth client registration should fail");
+
+    assert!(error.to_string().contains("client_registration"));
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use super::*;
+use crate::McpOAuthClientRegistration;
 use crate::McpServerOAuthConfig;
 use crate::McpServerToolConfig;
 use pretty_assertions::assert_eq;
@@ -116,6 +117,7 @@ async fn replace_mcp_servers_serializes_oauth_client_id() -> anyhow::Result<()> 
             scopes: None,
             oauth: Some(McpServerOAuthConfig {
                 client_id: Some("eci-prd-pub-codex-123".to_string()),
+                client_registration: McpOAuthClientRegistration::Dcr,
             }),
             oauth_resource: None,
             tools: HashMap::new(),
@@ -136,6 +138,7 @@ url = "https://example.com/mcp"
 
 [mcp_servers.maas_outlook.oauth]
 client_id = "eci-prd-pub-codex-123"
+client_registration = "dcr"
 "#
     );
 

@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use anyhow::Result;
+use codex_config::types::McpOAuthClientRegistration;
 use codex_config::types::McpServerTransportConfig;
 use codex_core::config::load_global_mcp_servers;
 use predicates::str::contains;
@@ -212,6 +213,8 @@ async fn add_streamable_http_with_oauth_options() -> Result<()> {
             "https://example.com/mcp",
             "--oauth-client-id",
             "eci-prd-pub-codex-123",
+            "--oauth-client-registration",
+            "dcr",
             "--oauth-resource",
             "https://resource.example.com",
         ])
@@ -225,6 +228,10 @@ async fn add_streamable_http_with_oauth_options() -> Result<()> {
     assert_eq!(
         oauth_server.oauth_client_id(),
         Some("eci-prd-pub-codex-123")
+    );
+    assert_eq!(
+        oauth_server.oauth_client_registration(),
+        McpOAuthClientRegistration::Dcr
     );
     assert_eq!(
         oauth_server.oauth_resource.as_deref(),

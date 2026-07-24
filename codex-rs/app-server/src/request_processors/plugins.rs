@@ -25,7 +25,6 @@ use codex_core_plugins::remote::validate_remote_plugin_id;
 use codex_core_plugins::remote_bundle::RemotePluginBundleInstallError;
 use codex_mcp::McpOAuthLoginSupport;
 use codex_mcp::oauth_login_support;
-use codex_mcp::should_retry_without_scopes;
 use codex_plugin::PluginId;
 use codex_plugin::PluginTelemetryMetadata;
 use codex_protocol::auth::AuthMode as DomainAuthMode;
@@ -1868,41 +1867,21 @@ impl PluginRequestProcessor {
             let notification_name = name.clone();
 
             tokio::spawn(async move {
-                let oauth_client_id = server.oauth_client_id();
-                let first_attempt = perform_oauth_login_silent(
+                let final_result = perform_oauth_login_silent(
                     &name,
                     &oauth_config.url,
                     store_mode,
                     keyring_backend_kind,
-                    oauth_config.http_headers.clone(),
-                    oauth_config.env_http_headers.clone(),
+                    oauth_config.http_headers,
+                    oauth_config.env_http_headers,
                     &resolved_scopes.scopes,
-                    oauth_client_id,
+                    server.oauth_client_id(),
+                    server.oauth_client_registration(),
                     server.oauth_resource.as_deref(),
                     callback_port,
                     callback_url.as_deref(),
                 )
                 .await;
-
-                let final_result = match first_attempt {
-                    Err(err) if should_retry_without_scopes(&resolved_scopes, &err) => {
-                        perform_oauth_login_silent(
-                            &name,
-                            &oauth_config.url,
-                            store_mode,
-                            keyring_backend_kind,
-                            oauth_config.http_headers,
-                            oauth_config.env_http_headers,
-                            &[],
-                            oauth_client_id,
-                            server.oauth_resource.as_deref(),
-                            callback_port,
-                            callback_url.as_deref(),
-                        )
-                        .await
-                    }
-                    result => result,
-                };
 
                 let (success, error) = match final_result {
                     Ok(()) => (true, None),

@@ -189,6 +189,7 @@ impl McpRequestProcessor {
             env_http_headers,
             &resolved_scopes.scopes,
             server.oauth_client_id(),
+            server.oauth_client_registration(),
             server.oauth_resource.as_deref(),
             timeout_secs,
             mcp_config.mcp_oauth_callback_port,

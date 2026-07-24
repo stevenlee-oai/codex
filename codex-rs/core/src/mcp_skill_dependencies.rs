@@ -25,7 +25,6 @@ use codex_mcp::McpPermissionPromptAutoApproveContext;
 use codex_mcp::mcp_permission_prompt_is_auto_approved;
 use codex_mcp::oauth_login_support;
 use codex_mcp::resolve_oauth_scopes;
-use codex_mcp::should_retry_without_scopes;
 
 const SKILL_MCP_DEPENDENCY_PROMPT_ID: &str = "skill_mcp_dependency_install";
 const MCP_DEPENDENCY_OPTION_INSTALL: &str = "Install";
@@ -147,44 +146,23 @@ pub(crate) async fn maybe_install_mcp_dependencies(
             server_config.scopes.clone(),
             oauth_config.discovered_scopes.clone(),
         );
-        let oauth_client_id = server_config.oauth_client_id();
-        let first_attempt = perform_oauth_login(
+        if let Err(err) = perform_oauth_login(
             &name,
             &oauth_config.url,
             config.mcp_oauth_credentials_store_mode,
             config.auth_keyring_backend_kind(),
-            oauth_config.http_headers.clone(),
-            oauth_config.env_http_headers.clone(),
+            oauth_config.http_headers,
+            oauth_config.env_http_headers,
             &resolved_scopes.scopes,
-            oauth_client_id,
+            server_config.oauth_client_id(),
+            server_config.oauth_client_registration(),
             server_config.oauth_resource.as_deref(),
             config.mcp_oauth_callback_port,
             config.mcp_oauth_callback_url.as_deref(),
         )
-        .await;
-
-        if let Err(err) = first_attempt {
-            if should_retry_without_scopes(&resolved_scopes, &err) {
-                if let Err(err) = perform_oauth_login(
-                    &name,
-                    &oauth_config.url,
-                    config.mcp_oauth_credentials_store_mode,
-                    config.auth_keyring_backend_kind(),
-                    oauth_config.http_headers,
-                    oauth_config.env_http_headers,
-                    &[],
-                    oauth_client_id,
-                    server_config.oauth_resource.as_deref(),
-                    config.mcp_oauth_callback_port,
-                    config.mcp_oauth_callback_url.as_deref(),
-                )
-                .await
-                {
-                    warn!("failed to login to MCP dependency {name}: {err}");
-                }
-            } else {
-                warn!("failed to login to MCP dependency {name}: {err}");
-            }
+        .await
+        {
+            warn!("failed to login to MCP dependency {name}: {err}");
         }
     }
 

@@ -14,10 +14,6 @@ use codex_exec_server::ReqwestHttpClient;
 use codex_http_client::HttpClientFactory;
 use codex_http_client::OutboundProxyPolicy;
 use reqwest::Url;
-use rmcp::transport::AuthorizationManager;
-use rmcp::transport::AuthorizationSession;
-use rmcp::transport::auth::OAuthClientConfig;
-use rmcp::transport::auth::OAuthHttpClient;
 use rmcp::transport::auth::OAuthState;
 use sha2::Digest;
 use sha2::Sha256;
@@ -30,10 +26,12 @@ use urlencoding::decode;
 use crate::StoredOAuthTokens;
 use crate::WrappedOAuthTokenResponse;
 use crate::oauth::compute_expires_at_millis;
+use crate::oauth_client_registration::start_authorization;
 use crate::oauth_http_client::OAuthHttpClientAdapter;
 use crate::save_oauth_tokens;
 use crate::utils::build_default_headers;
 use codex_config::types::AuthKeyringBackendKind;
+use codex_config::types::McpOAuthClientRegistration;
 use codex_config::types::OAuthCredentialsStoreMode;
 
 struct OAuthHttpContext {
@@ -92,6 +90,7 @@ pub async fn perform_oauth_login(
     env_http_headers: Option<HashMap<String, String>>,
     scopes: &[String],
     oauth_client_id: Option<&str>,
+    client_registration: McpOAuthClientRegistration,
     oauth_resource: Option<&str>,
     callback_port: Option<u16>,
     callback_url: Option<&str>,
@@ -105,6 +104,7 @@ pub async fn perform_oauth_login(
         env_http_headers,
         scopes,
         oauth_client_id,
+        client_registration,
         oauth_resource,
         callback_port,
         callback_url,
@@ -123,6 +123,7 @@ pub async fn perform_oauth_login_silent(
     env_http_headers: Option<HashMap<String, String>>,
     scopes: &[String],
     oauth_client_id: Option<&str>,
+    client_registration: McpOAuthClientRegistration,
     oauth_resource: Option<&str>,
     callback_port: Option<u16>,
     callback_url: Option<&str>,
@@ -136,6 +137,7 @@ pub async fn perform_oauth_login_silent(
         env_http_headers,
         scopes,
         oauth_client_id,
+        client_registration,
         oauth_resource,
         callback_port,
         callback_url,
@@ -154,6 +156,7 @@ async fn perform_oauth_login_with_browser_output(
     env_http_headers: Option<HashMap<String, String>>,
     scopes: &[String],
     oauth_client_id: Option<&str>,
+    client_registration: McpOAuthClientRegistration,
     oauth_resource: Option<&str>,
     callback_port: Option<u16>,
     callback_url: Option<&str>,
@@ -174,6 +177,7 @@ async fn perform_oauth_login_with_browser_output(
         http_context,
         scopes,
         oauth_client_id,
+        client_registration,
         oauth_resource,
         /*launch_browser*/ true,
         callback_port,
@@ -195,6 +199,7 @@ pub async fn perform_oauth_login_return_url(
     env_http_headers: Option<HashMap<String, String>>,
     scopes: &[String],
     oauth_client_id: Option<&str>,
+    client_registration: McpOAuthClientRegistration,
     oauth_resource: Option<&str>,
     timeout_secs: Option<i64>,
     callback_port: Option<u16>,
@@ -209,6 +214,7 @@ pub async fn perform_oauth_login_return_url(
         env_http_headers,
         scopes,
         oauth_client_id,
+        client_registration,
         oauth_resource,
         timeout_secs,
         callback_port,
@@ -230,6 +236,7 @@ pub async fn perform_oauth_login_return_url_with_http_client(
     env_http_headers: Option<HashMap<String, String>>,
     scopes: &[String],
     oauth_client_id: Option<&str>,
+    client_registration: McpOAuthClientRegistration,
     oauth_resource: Option<&str>,
     timeout_secs: Option<i64>,
     callback_port: Option<u16>,
@@ -249,6 +256,7 @@ pub async fn perform_oauth_login_return_url_with_http_client(
         http_context,
         scopes,
         oauth_client_id,
+        client_registration,
         oauth_resource,
         /*launch_browser*/ false,
         callback_port,
@@ -449,6 +457,8 @@ fn resolve_redirect_uri(server: &Server, callback_url: Option<&str>) -> Result<S
 }
 
 fn callback_id_from_server_url(server_url: &str) -> Result<String> {
+    // Native Codex callback IDs intentionally hash the complete MCP URL (minus its fragment)
+    // with SHA-256. Python connector callback IDs use SHAKE-256 over the origin and are distinct.
     let mut parsed =
         Url::parse(server_url).with_context(|| format!("invalid MCP server URL `{server_url}`"))?;
     parsed
@@ -504,6 +514,7 @@ impl OauthLoginFlow {
         http_context: OAuthHttpContext,
         scopes: &[String],
         oauth_client_id: Option<&str>,
+        client_registration: McpOAuthClientRegistration,
         oauth_resource: Option<&str>,
         launch_browser: bool,
         callback_port: Option<u16>,
@@ -546,7 +557,9 @@ impl OauthLoginFlow {
             oauth_http_client,
             &scope_refs,
             &redirect_uri,
+            &callback_id,
             oauth_client_id,
+            client_registration,
         )
         .await?;
         let auth_url = append_query_param(
@@ -664,38 +677,6 @@ impl OauthLoginFlow {
     }
 }
 
-async fn start_authorization(
-    server_url: &str,
-    http_client: Arc<dyn OAuthHttpClient>,
-    scopes: &[&str],
-    redirect_uri: &str,
-    oauth_client_id: Option<&str>,
-) -> Result<OAuthState> {
-    let Some(oauth_client_id) = oauth_client_id.filter(|client_id| !client_id.trim().is_empty())
-    else {
-        let mut oauth_state =
-            OAuthState::new_with_oauth_http_client(server_url, http_client).await?;
-        oauth_state
-            .start_authorization(scopes, redirect_uri, Some("Codex"))
-            .await?;
-        return Ok(oauth_state);
-    };
-
-    let mut auth_manager =
-        AuthorizationManager::new_with_oauth_http_client(server_url, http_client).await?;
-    let metadata = auth_manager.discover_metadata().await?;
-    auth_manager.set_metadata(metadata);
-    auth_manager.configure_client(
-        OAuthClientConfig::new(oauth_client_id, redirect_uri)
-            .with_scopes(scopes.iter().map(|scope| (*scope).to_string()).collect()),
-    )?;
-    let auth_url = auth_manager.get_authorization_url(scopes).await?;
-
-    Ok(OAuthState::Session(
-        AuthorizationSession::for_scope_upgrade(auth_manager, auth_url, redirect_uri),
-    ))
-}
-
 fn append_query_param(url: &str, key: &str, value: Option<&str>) -> String {
     let Some(value) = value else {
         return url.to_string();
@@ -715,97 +696,17 @@ fn append_query_param(url: &str, key: &str, value: Option<&str>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use axum::Json;
-    use axum::Router;
-    use axum::routing::get;
-    use codex_exec_server::ReqwestHttpClient;
-    use codex_http_client::HttpClientFactory;
-    use codex_http_client::OutboundProxyPolicy;
     use pretty_assertions::assert_eq;
-    use reqwest::Url;
-    use reqwest::header::HeaderMap;
-    use serde_json::json;
-    use tokio::net::TcpListener;
+    use tiny_http::Server;
 
     use super::CallbackOutcome;
-    use super::OAuthHttpClientAdapter;
     use super::OAuthProviderError;
     use super::append_callback_id_to_redirect_uri;
     use super::append_query_param;
     use super::callback_id_from_server_url;
     use super::callback_path_from_redirect_uri;
+    use super::local_redirect_uri;
     use super::parse_oauth_callback;
-    use super::start_authorization;
-
-    async fn spawn_oauth_metadata_server() -> String {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind metadata listener");
-        let addr = listener.local_addr().expect("read metadata listener addr");
-        let base_url = format!("http://{addr}");
-        let metadata = json!({
-            "authorization_endpoint": format!("{base_url}/oauth/authorize"),
-            "token_endpoint": format!("{base_url}/oauth/token"),
-            "scopes_supported": [""],
-        });
-        let path_scoped_metadata = metadata.clone();
-        let app = Router::new()
-            .route(
-                "/.well-known/oauth-authorization-server/mcp",
-                get(move || {
-                    let metadata = path_scoped_metadata.clone();
-                    async move { Json(metadata) }
-                }),
-            )
-            .route(
-                "/.well-known/oauth-authorization-server",
-                get(move || {
-                    let metadata = metadata.clone();
-                    async move { Json(metadata) }
-                }),
-            );
-
-        tokio::spawn(async move {
-            axum::serve(listener, app)
-                .await
-                .expect("serve oauth metadata");
-        });
-
-        base_url
-    }
-
-    #[tokio::test]
-    async fn start_authorization_uses_configured_client_id() {
-        let base_url = spawn_oauth_metadata_server().await;
-        let oauth_state = start_authorization(
-            &format!("{base_url}/mcp"),
-            Arc::new(OAuthHttpClientAdapter::new(
-                Arc::new(ReqwestHttpClient::new(HttpClientFactory::new(
-                    OutboundProxyPolicy::ReqwestDefault,
-                ))),
-                HeaderMap::new(),
-            )),
-            &[],
-            "http://127.0.0.1/callback",
-            Some("eci-prd-pub-codex-123"),
-        )
-        .await
-        .expect("start oauth authorization");
-
-        let authorization_url = oauth_state
-            .get_authorization_url()
-            .await
-            .expect("read authorization url");
-        let auth_url = Url::parse(&authorization_url).expect("authorization url should parse");
-        let client_id = auth_url
-            .query_pairs()
-            .find(|(key, _)| key == "client_id")
-            .map(|(_, value)| value.into_owned());
-
-        assert_eq!(client_id.as_deref(), Some("eci-prd-pub-codex-123"));
-    }
 
     #[test]
     fn parse_oauth_callback_accepts_default_path() {
@@ -879,12 +780,7 @@ mod tests {
         assert_ne!(callback_id, different_path);
         assert_ne!(callback_id, different_query);
         assert_ne!(callback_id, different_origin);
-        assert_eq!(callback_id.len(), 12);
-        assert!(
-            callback_id
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
-        );
+        assert_eq!(callback_id, "XuuuHAzzHOni");
     }
 
     #[test]
@@ -894,6 +790,20 @@ mod tests {
                 .expect("redirect URI should parse");
 
         assert_eq!(redirect_uri, "http://127.0.0.1:1234/callback/abc123");
+    }
+
+    #[test]
+    fn local_callback_keeps_the_ephemeral_loopback_port() {
+        let server = Server::http("127.0.0.1:0").expect("bind callback listener");
+        let redirect_uri = local_redirect_uri(&server).expect("read callback listener address");
+        let redirect_uri = append_callback_id_to_redirect_uri(&redirect_uri, "abc123ABC_-x")
+            .expect("append callback id");
+        let parsed = reqwest::Url::parse(&redirect_uri).expect("redirect URI should parse");
+
+        assert_eq!(parsed.scheme(), "http");
+        assert_eq!(parsed.host_str(), Some("127.0.0.1"));
+        assert!(parsed.port().is_some_and(|port| port > 0));
+        assert_eq!(parsed.path(), "/callback/abc123ABC_-x");
     }
 
     #[test]

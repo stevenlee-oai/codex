@@ -1463,6 +1463,32 @@
       },
       "type": "object"
     },
+    "McpOAuthClientRegistration": {
+      "description": "OAuth client-registration strategy for an HTTP MCP server.",
+      "oneOf": [
+        {
+          "description": "Prefer CIMD when the authorization server supports public native clients, otherwise use DCR.",
+          "enum": [
+            "auto"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Require a Codex-hosted Client ID Metadata Document.",
+          "enum": [
+            "cimd"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Require Dynamic Client Registration.",
+          "enum": [
+            "dcr"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "McpServerAuth": {
       "description": "Authentication flow Codex attempts after resolving an HTTP MCP server's configured bearer token and authorization headers, which always take precedence. ChatGPT authentication falls back to stored OAuth credentials when its session provider is unavailable; both modes ultimately fall back to an unauthenticated connection.",
       "oneOf": [
@@ -1511,6 +1537,14 @@
         "client_id": {
           "description": "Explicit OAuth client identifier to present during authorization and token exchange.",
           "type": "string"
+        },
+        "client_registration": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/McpOAuthClientRegistration"
+            }
+          ],
+          "description": "Strategy used to obtain an OAuth client identifier when `client_id` is unset."
         }
       },
       "type": "object"
