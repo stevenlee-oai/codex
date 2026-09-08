@@ -36,7 +36,9 @@ use wiremock::matchers::method;
 use wiremock::matchers::path_regex;
 
 #[derive(Clone, Copy)]
-struct AuthFailureResponder;
+struct AuthFailureResponder {
+    install_url: Option<&'static str>,
+}
 
 impl Respond for AuthFailureResponder {
     fn respond(&self, request: &Request) -> ResponseTemplate {
@@ -59,6 +61,7 @@ impl Respond for AuthFailureResponder {
                             "is_auth_failure": true,
                             "auth_reason": "reauthentication_required",
                             "connector_id": "calendar",
+                            "install_url": self.install_url,
                             "link_id": "link_123",
                             "error_code": "UNAUTHORIZED",
                             "error_http_status_code": 401,
@@ -73,6 +76,21 @@ impl Respond for AuthFailureResponder {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn codex_apps_auth_failure_requests_elicitation_by_default() -> Result<()> {
+    check_auth_failure_elicitation(/*install_url*/ None).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_apps_auth_failure_uses_server_setup_url() -> Result<()> {
+    for install_url in [
+        "https://chatgpt.com/admin/service-accounts/sa_calendar?account_id=workspace_123&tab=plugins",
+        "https://chatgpt.com/apps/calendar/calendar?account_id=workspace_123",
+    ] {
+        check_auth_failure_elicitation(Some(install_url)).await?;
+    }
+    Ok(())
+}
+
+async fn check_auth_failure_elicitation(install_url: Option<&'static str>) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = start_mock_server().await;
@@ -85,7 +103,7 @@ async fn codex_apps_auth_failure_requests_elicitation_by_default() -> Result<()>
                 "name": "calendar_create_event",
             },
         })))
-        .respond_with(AuthFailureResponder)
+        .respond_with(AuthFailureResponder { install_url })
         .with_priority(/*p*/ 1)
         .mount(&server)
         .await;
@@ -133,7 +151,7 @@ default_tools_approval_mode = "auto"
                 .with_user_config(&user_config_path, user_config)
                 .expect("apps user config should be valid");
         });
-    let test = builder.build(&server).await?;
+    let test = builder.build_with_auto_env(&server).await?;
 
     test.codex
         .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
@@ -153,6 +171,7 @@ default_tools_approval_mode = "auto"
         panic!("default auth elicitation should prompt before completing the turn");
     };
 
+    let expected_url = install_url.unwrap_or("https://chatgpt.com/apps/calendar/calendar");
     assert_eq!(request.server_name, CODEX_APPS_MCP_SERVER_NAME);
     assert_eq!(
         request.id,
@@ -167,7 +186,7 @@ default_tools_approval_mode = "auto"
                         "is_auth_failure": true,
                         "connector_id": "calendar",
                         "connector_name": "Calendar",
-                        "install_url": "https://chatgpt.com/apps/calendar/calendar",
+                        "install_url": expected_url,
                         "auth_reason": "reauthentication_required",
                         "link_id": "link_123",
                         "error_code": "UNAUTHORIZED",
@@ -178,7 +197,7 @@ default_tools_approval_mode = "auto"
             })),
             message: "Reconnect Calendar on ChatGPT to restore access for this request."
                 .to_string(),
-            url: "https://chatgpt.com/apps/calendar/calendar".to_string(),
+            url: expected_url.to_string(),
             elicitation_id: format!("codex_apps_auth_{call_id}"),
         }
     );

@@ -5,6 +5,7 @@
 
 use codex_protocol::mcp::CallToolResult;
 use serde::Serialize;
+use url::Url;
 
 pub const MCP_TOOL_CODEX_APPS_META_KEY: &str = "_codex_apps";
 pub const CONNECTOR_AUTH_FAILURE_META_KEY: &str = "connector_auth_failure";
@@ -15,6 +16,8 @@ pub const CONNECTOR_AUTH_FAILURE_LINK_ID_KEY: &str = "link_id";
 pub const CONNECTOR_AUTH_FAILURE_ERROR_CODE_KEY: &str = "error_code";
 pub const CONNECTOR_AUTH_FAILURE_ERROR_HTTP_STATUS_CODE_KEY: &str = "error_http_status_code";
 pub const CONNECTOR_AUTH_FAILURE_ERROR_ACTION_KEY: &str = "error_action";
+
+const MAX_INSTALL_URL_BYTES: usize = 2048;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexAppsConnectorAuthFailure {
@@ -64,7 +67,6 @@ pub fn connector_auth_failure_from_tool_result(
     result: &CallToolResult,
     connector_id: Option<&str>,
     connector_name: Option<&str>,
-    install_url: Option<String>,
 ) -> Option<CodexAppsConnectorAuthFailure> {
     if result.is_error != Some(true) {
         return None;
@@ -101,10 +103,33 @@ pub fn connector_auth_failure_from_tool_result(
         .unwrap_or(connector_id)
         .to_string();
 
+    let install_url = match auth_failure.get("install_url") {
+        // Older servers omit the destination. Never replace a supplied, invalid URL with
+        // a personal setup page: the server may be routing a different account identity.
+        None | Some(serde_json::Value::Null) => {
+            codex_connectors::metadata::connector_install_url(&connector_name, connector_id)
+        }
+        Some(value) => {
+            let install_url = value.as_str()?;
+            if install_url.len() > MAX_INSTALL_URL_BYTES {
+                return None;
+            }
+            let parsed = Url::parse(install_url).ok()?;
+            if parsed.scheme() != "https"
+                || parsed.host_str().is_none()
+                || !parsed.username().is_empty()
+                || parsed.password().is_some()
+            {
+                return None;
+            }
+            install_url.to_string()
+        }
+    };
+
     Some(CodexAppsConnectorAuthFailure {
         connector_id: connector_id.to_string(),
         connector_name,
-        install_url: install_url?,
+        install_url,
         auth_reason: string_auth_failure_field(
             auth_failure,
             CONNECTOR_AUTH_FAILURE_AUTH_REASON_KEY,
@@ -126,10 +151,9 @@ pub fn build_auth_elicitation_plan(
     result: &CallToolResult,
     connector_id: Option<&str>,
     connector_name: Option<&str>,
-    install_url: Option<String>,
 ) -> Option<CodexAppsAuthElicitationPlan> {
     let auth_failure =
-        connector_auth_failure_from_tool_result(result, connector_id, connector_name, install_url)?;
+        connector_auth_failure_from_tool_result(result, connector_id, connector_name)?;
     let elicitation = build_auth_elicitation(call_id, &auth_failure);
     Some(CodexAppsAuthElicitationPlan {
         auth_failure,
@@ -255,7 +279,6 @@ mod tests {
                 &auth_failure_result(),
                 Some("connector_calendar"),
                 Some("Google Calendar"),
-                Some("https://chatgpt.com/apps/google-calendar/connector_calendar".to_string()),
             ),
             Some(CodexAppsConnectorAuthFailure {
                 connector_id: "connector_calendar".to_string(),
@@ -272,22 +295,72 @@ mod tests {
     }
 
     #[test]
+    fn prefers_server_install_url_over_legacy_destination() {
+        let mut result = auth_failure_result();
+        let install_url = "https://chatgpt.com/admin/service-accounts/sa_calendar?account_id=workspace_123&tab=plugins";
+        result.meta.as_mut().unwrap()[MCP_TOOL_CODEX_APPS_META_KEY]
+            [CONNECTOR_AUTH_FAILURE_META_KEY]["install_url"] = install_url.into();
+        let plan = build_auth_elicitation_plan(
+            "call_123",
+            &result,
+            Some("connector_calendar"),
+            Some("Google Calendar"),
+        )
+        .expect("server auth elicitation plan");
+
+        assert_eq!(plan.auth_failure.install_url, install_url);
+        assert_eq!(plan.elicitation.url, install_url);
+        assert_eq!(
+            plan.elicitation.meta[MCP_TOOL_CODEX_APPS_META_KEY][CONNECTOR_AUTH_FAILURE_META_KEY]["install_url"],
+            install_url
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_server_install_url_without_legacy_fallback() {
+        for install_url in [
+            serde_json::json!(false),
+            serde_json::json!(""),
+            serde_json::json!("/admin/service-accounts/sa_calendar"),
+            serde_json::json!("javascript:alert(1)"),
+            serde_json::json!("http://chatgpt.com/admin/service-accounts/sa_calendar"),
+            serde_json::json!("https://username:password@chatgpt.com/apps"),
+            serde_json::json!("https://username@chatgpt.com/apps"),
+            serde_json::json!(format!("https://chatgpt.com/{}", "a".repeat(2048))),
+        ] {
+            let mut result = auth_failure_result();
+            result.meta.as_mut().unwrap()[MCP_TOOL_CODEX_APPS_META_KEY]
+                [CONNECTOR_AUTH_FAILURE_META_KEY]["install_url"] = install_url;
+            assert_eq!(
+                connector_auth_failure_from_tool_result(
+                    &result,
+                    Some("connector_calendar"),
+                    Some("Google Calendar"),
+                ),
+                None
+            );
+        }
+    }
+
+    #[test]
     fn rejects_missing_or_mismatched_connector_ids() {
+        let mut result = auth_failure_result();
+        result.meta.as_mut().unwrap()[MCP_TOOL_CODEX_APPS_META_KEY]
+            [CONNECTOR_AUTH_FAILURE_META_KEY]["install_url"] =
+            "https://chatgpt.com/admin/service-accounts/sa_calendar".into();
         assert_eq!(
             connector_auth_failure_from_tool_result(
-                &auth_failure_result(),
+                &result,
                 /*connector_id*/ None,
                 Some("Google Calendar"),
-                Some("https://chatgpt.com/apps/google-calendar/connector_calendar".to_string()),
             ),
             None
         );
         assert_eq!(
             connector_auth_failure_from_tool_result(
-                &auth_failure_result(),
+                &result,
                 Some("connector_drive"),
                 Some("Google Drive"),
-                Some("https://chatgpt.com/apps/google-drive/connector_drive".to_string()),
             ),
             None
         );
@@ -299,7 +372,6 @@ mod tests {
             &auth_failure_result(),
             Some("connector_calendar"),
             Some("Google Calendar"),
-            Some("https://chatgpt.com/apps/google-calendar/connector_calendar".to_string()),
         )
         .expect("auth failure");
 
@@ -337,7 +409,6 @@ mod tests {
             &auth_failure_result(),
             Some("connector_calendar"),
             Some("Google Calendar"),
-            Some("https://chatgpt.com/apps/google-calendar/connector_calendar".to_string()),
         )
         .expect("auth elicitation plan");
 

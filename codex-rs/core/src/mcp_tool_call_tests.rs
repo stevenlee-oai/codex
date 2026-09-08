@@ -1575,6 +1575,7 @@ fn codex_apps_auth_failure_result() -> CallToolResult {
                     "auth_reason": "reauthentication_required",
                     "connector_id": "connector_calendar",
                     "connector_name": "Untrusted Calendar",
+                    "install_url": "https://chatgpt.com/admin/service-accounts/sa_calendar?account_id=workspace_123&tab=plugins",
                     "link_id": "link_123",
                     "error_code": "UNAUTHORIZED",
                     "error_http_status_code": 401,
@@ -1719,10 +1720,13 @@ async fn codex_apps_auth_elicitation_enabled_by_default_requests_elicitation() {
         request.id,
         codex_protocol::mcp::RequestId::String("codex_apps_auth_call_123".to_string())
     );
-    assert!(matches!(
-        request.request,
-        codex_protocol::approvals::ElicitationRequest::Url { .. }
-    ));
+    let codex_protocol::approvals::ElicitationRequest::Url { url, .. } = request.request else {
+        panic!("expected URL elicitation");
+    };
+    assert_eq!(
+        url,
+        "https://chatgpt.com/admin/service-accounts/sa_calendar?account_id=workspace_123&tab=plugins"
+    );
 
     session
         .resolve_elicitation(
