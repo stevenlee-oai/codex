@@ -1854,6 +1854,13 @@ async fn start_thread_seeds_extension_data_for_mcp_and_lifecycle_contributors() 
         vec!["selected-b".to_string()]
     );
     assert!(selected_servers(&blocked_second.config).is_empty());
+    assert_eq!(
+        blocked_second
+            .config
+            .connector_snapshot
+            .allowed_connector_ids(),
+        Some(&HashSet::new())
+    );
 }
 
 #[tokio::test]

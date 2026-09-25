@@ -75,6 +75,7 @@ pub struct ConnectorSnapshot {
     connector_ids: Vec<AppConnectorId>,
     plugin_display_names_by_connector_id: HashMap<String, Vec<String>>,
     disabled_connector_ids: HashSet<String>,
+    allowed_connector_ids: Option<HashSet<String>>,
 }
 
 impl ConnectorSnapshot {
@@ -119,6 +120,7 @@ impl ConnectorSnapshot {
             connector_ids,
             plugin_display_names_by_connector_id,
             disabled_connector_ids,
+            allowed_connector_ids: None,
         }
     }
 
@@ -129,6 +131,17 @@ impl ConnectorSnapshot {
             &[],
             HashSet::new(),
         )
+    }
+
+    /// Restricts hosted app tools to connectors declared by active plugins in this snapshot.
+    pub fn restrict_to_declared_connectors(mut self) -> Self {
+        self.allowed_connector_ids =
+            Some(self.connector_ids.iter().map(|id| id.0.clone()).collect());
+        self
+    }
+
+    pub fn allowed_connector_ids(&self) -> Option<&HashSet<String>> {
+        self.allowed_connector_ids.as_ref()
     }
 
     /// Returns the connector IDs in source contribution order.

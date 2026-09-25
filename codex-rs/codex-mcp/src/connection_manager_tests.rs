@@ -3678,6 +3678,92 @@ async fn connected_call_respects_server_tool_filters() {
 }
 
 #[tokio::test]
+async fn plugin_activation_restriction_filters_hosted_tools_and_direct_calls() {
+    let mut notion = create_test_tool(CODEX_APPS_MCP_SERVER_NAME, "notion-read");
+    notion.connector_id = Some("notion".to_string());
+    let mut github = create_test_tool(CODEX_APPS_MCP_SERVER_NAME, "github-read");
+    github.connector_id = Some("github".to_string());
+    let unowned = create_test_tool(CODEX_APPS_MCP_SERVER_NAME, "unowned");
+    let mut client = create_ready_async_managed_client(vec![notion, github, unowned]).await;
+    client.is_codex_apps_mcp_server = true;
+    let approval_policy = Constrained::allow_any(AskForApproval::OnRequest);
+    let permission_profile = Constrained::allow_any(PermissionProfile::default());
+    let mut manager = McpConnectionSet::new_uninitialized(
+        &approval_policy,
+        &permission_profile,
+        /*prefix_mcp_tool_names*/ true,
+    );
+    let mut config = crate::mcp::tests::test_mcp_config(std::env::temp_dir());
+    config.connector_snapshot =
+        codex_connectors::ConnectorSnapshot::from_plugin_capability_summaries(&[
+            codex_plugin::PluginCapabilitySummary {
+                config_name: "notion@test".to_string(),
+                display_name: "Notion".to_string(),
+                app_connector_ids: vec![codex_plugin::AppConnectorId("notion".to_string())],
+                ..codex_plugin::PluginCapabilitySummary::default()
+            },
+        ])
+        .restrict_to_declared_connectors();
+    config.server_permission_profiles.insert(
+        CODEX_APPS_MCP_SERVER_NAME.to_string(),
+        PermissionProfile::default(),
+    );
+    manager.tool_plugin_context = Arc::new(crate::tool_plugin_context(&config));
+    manager.insert_test_client(CODEX_APPS_MCP_SERVER_NAME, client);
+
+    assert_eq!(
+        model_tool_names(&manager.list_all_tools().await),
+        HashSet::from([ToolName::namespaced("mcp__codex_apps", "notion_read")])
+    );
+    let manager = Arc::new(manager);
+    let binding = manager
+        .capture_binding_with_metadata(
+            Arc::new(config),
+            /*plugins_available*/ true,
+            /*required_servers*/ &[],
+            /*required_plugins*/ &HashSet::new(),
+        )
+        .await;
+    assert_eq!(
+        model_tool_names(binding.tools()),
+        HashSet::from([ToolName::namespaced("mcp__codex_apps", "notion_read")])
+    );
+    for tool in ["github-read", "unowned", "unknown"] {
+        assert!(
+            binding
+                .tool_info(CODEX_APPS_MCP_SERVER_NAME, tool)
+                .is_none()
+        );
+        let error = manager
+            .call_tool(
+                CODEX_APPS_MCP_SERVER_NAME,
+                tool,
+                /*environment_id*/ None,
+                /*arguments*/ None,
+                /*meta*/ None,
+                /*requested_timeout*/ None,
+                /*wait_for_server*/ true,
+            )
+            .await
+            .expect_err("other account apps must not be directly callable");
+        assert!(error.to_string().contains("not enabled"));
+    }
+    let allowed_error = manager
+        .call_tool(
+            CODEX_APPS_MCP_SERVER_NAME,
+            "notion-read",
+            /*environment_id*/ None,
+            /*arguments*/ None,
+            /*meta*/ None,
+            /*requested_timeout*/ None,
+            /*wait_for_server*/ true,
+        )
+        .await
+        .expect_err("the in-process test transport has no tool handler");
+    assert!(format!("{allowed_error:#}").contains("MCP client not initialized"));
+}
+
+#[tokio::test]
 async fn call_tool_validates_environment_without_waiting_for_ready_connections() {
     let client = create_test_managed_client(vec![create_test_tool("docs", "search")]).await;
     let (client, _, _) = create_gated_async_managed_client(client);

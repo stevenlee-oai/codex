@@ -985,6 +985,22 @@ impl McpConnectionSet {
             client
         };
 
+        // App-server calls bypass the filtered model binding, so check the current catalog too.
+        if server == CODEX_APPS_MCP_SERVER_NAME
+            && self.tool_plugin_context.restricts_connector_ids()
+        {
+            let tools = client.listed_tools().await;
+            let allowed = tools.iter().any(|listed| {
+                listed.tool.name.as_ref() == tool
+                    && self
+                        .tool_plugin_context
+                        .allows_connector_id(listed.connector_id.as_deref())
+            });
+            if !allowed {
+                bail!("tool '{tool}' is not enabled for MCP server '{server}'");
+            }
+        }
+
         let effective_timeout = match (view.tool_timeout, requested_timeout) {
             (Some(server_timeout), Some(requested_timeout)) => {
                 Some(server_timeout.min(requested_timeout))

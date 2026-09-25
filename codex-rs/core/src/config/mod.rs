@@ -1832,10 +1832,17 @@ impl Config {
                 ElicitationCapability::default()
             },
             mcp_server_catalog: catalog.build(),
-            connector_snapshot:
-                codex_connectors::ConnectorSnapshot::from_plugin_capability_summaries(
-                    loaded_plugins.capability_summaries(),
-                ),
+            connector_snapshot: {
+                let snapshot =
+                    codex_connectors::ConnectorSnapshot::from_plugin_capability_summaries(
+                        loaded_plugins.capability_summaries(),
+                    );
+                if self.plugin_activation_allowlist.is_some() {
+                    snapshot.restrict_to_declared_connectors()
+                } else {
+                    snapshot
+                }
+            },
         }
     }
 

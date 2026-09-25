@@ -263,6 +263,11 @@ async fn plugin_activation_allowlist_uses_exact_plugin_ids() -> std::io::Result<
         config.plugins_config_input().plugin_activation_allowlist,
         Some(HashSet::from(["notion@openai-curated-remote".to_string()]))
     );
+    let mcp_config = config.to_mcp_config_with_loaded_plugins(&Default::default(), []);
+    assert_eq!(
+        mcp_config.connector_snapshot.allowed_connector_ids(),
+        Some(&HashSet::new())
+    );
 
     for plugin_id in ["notion", "notion@", "@openai-curated-remote"] {
         let invalid: ConfigToml =

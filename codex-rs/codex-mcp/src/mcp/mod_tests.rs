@@ -355,6 +355,7 @@ fn tool_plugin_context_collects_app_and_mcp_sources() {
         provenance,
         ToolPluginContext {
             disabled_connector_ids: HashSet::new(),
+            allowed_connector_ids: None,
             plugin_display_names_by_connector_id: HashMap::from([
                 (
                     "connector_example".to_string(),
@@ -418,6 +419,7 @@ fn selected_mcp_attribution_does_not_join_an_unrelated_local_summary() {
         provenance,
         ToolPluginContext {
             disabled_connector_ids: HashSet::new(),
+            allowed_connector_ids: None,
             plugin_display_names_by_connector_id: HashMap::new(),
             plugin_display_names_by_mcp_server_name: HashMap::from([(
                 "github".to_string(),
@@ -431,6 +433,26 @@ fn selected_mcp_attribution_does_not_join_an_unrelated_local_summary() {
         }
     );
     assert!(provenance.is_selected_plugin_mcp_server("github"));
+}
+
+#[test]
+fn plugin_activation_restriction_excludes_account_apps_without_plugin_declarations() {
+    let mut config = test_mcp_config(PathBuf::new());
+    config.connector_snapshot =
+        codex_connectors::ConnectorSnapshot::from_plugin_capability_summaries(&[
+            PluginCapabilitySummary {
+                config_name: "notion@test".to_string(),
+                display_name: "Notion".to_string(),
+                app_connector_ids: vec![AppConnectorId("notion".to_string())],
+                ..PluginCapabilitySummary::default()
+            },
+        ])
+        .restrict_to_declared_connectors();
+
+    let context = tool_plugin_context(&config);
+    assert!(context.allows_connector_id(Some("notion")));
+    assert!(!context.allows_connector_id(Some("github")));
+    assert!(!context.allows_connector_id(None));
 }
 
 #[test]

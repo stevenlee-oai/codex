@@ -86,6 +86,28 @@ fn disabled_plugins_preserve_shared_connectors() {
     );
 }
 
+#[test]
+fn activation_restriction_uses_only_declared_active_connector_ids() {
+    let snapshot = ConnectorSnapshot::from_plugin_sources(
+        [
+            source("allowed@test", "Allowed", &["notion", "shared"]),
+            source("disabled@test", "Disabled", &["shared", "other"]),
+        ],
+        &["disabled@test".to_string()],
+        HashSet::new(),
+    )
+    .restrict_to_declared_connectors();
+
+    assert_eq!(
+        snapshot.allowed_connector_ids(),
+        Some(&HashSet::from(["notion".to_string(), "shared".to_string()]))
+    );
+    assert_eq!(
+        snapshot.disabled_connector_ids(),
+        &HashSet::from(["other".to_string()])
+    );
+}
+
 fn source(id: &str, display_name: &str, connector_ids: &[&str]) -> PluginConnectorSource {
     PluginConnectorSource::from_connector_ids(
         id,

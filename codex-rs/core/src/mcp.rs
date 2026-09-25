@@ -327,6 +327,11 @@ impl McpManager {
         } else {
             Default::default()
         };
+        let connector_snapshot = if config.plugin_activation_allowlist.is_some() {
+            connector_snapshot.restrict_to_declared_connectors()
+        } else {
+            connector_snapshot
+        };
         let loaded_plugins = loaded_plugins.without_plugins(disabled_plugin_ids);
         let plugins_available =
             selected_plugin_available || !loaded_plugins.capability_summaries().is_empty();

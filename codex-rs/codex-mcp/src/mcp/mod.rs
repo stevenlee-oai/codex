@@ -251,6 +251,7 @@ impl McpConfig {
 pub struct ToolPluginContext {
     plugin_display_names_by_connector_id: HashMap<String, Vec<String>>,
     disabled_connector_ids: HashSet<String>,
+    allowed_connector_ids: Option<HashSet<String>>,
     plugin_display_names_by_mcp_server_name: HashMap<String, Vec<String>>,
     plugin_ids_by_mcp_server_name: HashMap<String, String>,
     selected_plugin_mcp_server_names: HashSet<String>,
@@ -259,6 +260,14 @@ pub struct ToolPluginContext {
 impl ToolPluginContext {
     pub(crate) fn allows_connector_id(&self, connector_id: Option<&str>) -> bool {
         connector_id.is_none_or(|id| !self.disabled_connector_ids.contains(id))
+            && self
+                .allowed_connector_ids
+                .as_ref()
+                .is_none_or(|allowed| connector_id.is_some_and(|id| allowed.contains(id)))
+    }
+
+    pub(crate) fn restricts_connector_ids(&self) -> bool {
+        self.allowed_connector_ids.is_some()
     }
 
     pub fn plugin_display_names_for_connector_id(&self, connector_id: &str) -> &[String] {
@@ -288,6 +297,7 @@ impl ToolPluginContext {
     fn from_config(config: &McpConfig) -> Self {
         let mut tool_plugin_context = Self {
             disabled_connector_ids: config.connector_snapshot.disabled_connector_ids().clone(),
+            allowed_connector_ids: config.connector_snapshot.allowed_connector_ids().cloned(),
             ..Self::default()
         };
         for connector_id in config.connector_snapshot.connector_ids() {
