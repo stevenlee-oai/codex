@@ -1,6 +1,7 @@
 use super::*;
 use crate::manifest::load_plugin_manifest;
 use crate::manifest::load_plugin_manifest_with_format;
+use crate::test_support::test_http_client_factory;
 use crate::test_support::test_skill_root_loader;
 use crate::test_support::write_file;
 use codex_config::ConfigLayerEntry;
@@ -372,11 +373,20 @@ async fn installed_agent_plugin_uses_isolated_data_root_for_stdio_mcp() {
     .expect("valid config layer stack");
     let store = PluginStore::new(temp_dir.path().to_path_buf());
 
+    let config = PluginsConfigInput::new(
+        stack,
+        String::new(),
+        /*plugins_enabled*/ true,
+        /*remote_plugin_enabled*/ false,
+        String::new(),
+        test_http_client_factory(),
+        /*product_sku*/ None,
+    );
+
     let plugins = load_plugins_from_layer_stack(
-        &stack,
+        &config,
         RemoteInstalledPluginsSnapshot::default(),
         &store,
-        /*plugin_activation_allowlist*/ None,
         /*plugin_skill_snapshots*/ None,
         Some(Product::Codex),
         /*remote_global_catalog_active*/ false,
@@ -583,11 +593,20 @@ enabled = true
     .expect("valid config layer stack");
     let store = PluginStore::new(temp_dir.path().to_path_buf());
 
+    let config = PluginsConfigInput::new(
+        stack.clone(),
+        String::new(),
+        /*plugins_enabled*/ true,
+        /*remote_plugin_enabled*/ false,
+        String::new(),
+        test_http_client_factory(),
+        /*product_sku*/ None,
+    );
+
     let full = load_plugins_from_layer_stack(
-        &stack,
+        &config,
         RemoteInstalledPluginsSnapshot::default(),
         &store,
-        /*plugin_activation_allowlist*/ None,
         /*plugin_skill_snapshots*/ None,
         Some(Product::Codex),
         /*remote_global_catalog_active*/ false,
@@ -622,11 +641,12 @@ enabled = true
     assert_eq!(validation_state(&hooks_only), validation_state(&full));
 
     let selected = HashSet::from(["valid@test".to_string()]);
+    let mut selected_config = config;
+    selected_config.plugin_activation_allowlist = Some(selected.clone());
     let selected_full = load_plugins_from_layer_stack(
-        &stack,
+        &selected_config,
         RemoteInstalledPluginsSnapshot::default(),
         &store,
-        Some(&selected),
         /*plugin_skill_snapshots*/ None,
         Some(Product::Codex),
         /*remote_global_catalog_active*/ false,

@@ -1,4 +1,5 @@
 use crate::PluginGitMode;
+use crate::PluginsConfigInput;
 use crate::app_mcp_routing::apply_app_mcp_routing_policy;
 use crate::app_mcp_routing::apps_route_available;
 use crate::is_openai_curated_marketplace_name;
@@ -130,15 +131,15 @@ pub(crate) fn log_plugin_load_errors(plugins: &[LoadedPlugin<McpServerConfig>]) 
 /// Load configured plugins without applying auth-dependent runtime policies.
 #[instrument(level = "trace", skip_all)]
 pub(crate) async fn load_plugins_from_layer_stack(
-    config_layer_stack: &ConfigLayerStack,
+    config: &PluginsConfigInput,
     remote_installed_plugins_snapshot: RemoteInstalledPluginsSnapshot,
     store: &PluginStore,
-    plugin_activation_allowlist: Option<&HashSet<String>>,
     plugin_skill_snapshots: Option<&SkillRootSnapshots<PluginSkillRoot>>,
     restriction_product: Option<Product>,
     remote_global_catalog_active: bool,
     skill_root_loader: &dyn SkillRootLoader<PluginSkillRoot>,
 ) -> Vec<LoadedPlugin<McpServerConfig>> {
+    let config_layer_stack = &config.config_layer_stack;
     let skill_config_rules = skill_config_rules_from_stack(config_layer_stack);
     let RemoteInstalledPluginsSnapshot {
         configs: extra_plugins,
@@ -148,7 +149,7 @@ pub(crate) async fn load_plugins_from_layer_stack(
         config_layer_stack,
         extra_plugins,
         store,
-        plugin_activation_allowlist,
+        config.plugin_activation_allowlist.as_ref(),
         remote_global_catalog_active,
         PluginLoadScope::AllCapabilities {
             restriction_product,
