@@ -1743,13 +1743,17 @@ async fn reload_user_config_layer_updates_effective_apps_config() {
     let config_toml_path = codex_home.join(CONFIG_TOML_FILE);
     std::fs::write(
         &config_toml_path,
-        "[apps.calendar]\nenabled = false\ndestructive_enabled = false\n",
+        "plugin_activation_allowlist = [\"notion@openai-curated-remote\"]\n\n[apps.calendar]\nenabled = false\ndestructive_enabled = false\n",
     )
     .expect("write user config");
 
     session.reload_user_config_layer().await;
 
     let config = session.get_config().await;
+    assert_eq!(
+        config.plugin_activation_allowlist,
+        Some(vec!["notion@openai-curated-remote".to_string()])
+    );
     let apps_toml = config
         .config_layer_stack
         .effective_config()
@@ -1947,7 +1951,7 @@ async fn reload_user_config_layer_refreshes_hooks() -> anyhow::Result<()> {
 }
 
 #[tokio::test]
-async fn refresh_runtime_config_refreshes_hooks() -> anyhow::Result<()> {
+async fn runtime_and_mcp_refreshes_rebuild_hooks() -> anyhow::Result<()> {
     let (session, _turn_context) = make_session_and_context().await;
     {
         let mut state = session.state.lock().await;
@@ -2019,6 +2023,14 @@ async fn refresh_runtime_config_refreshes_hooks() -> anyhow::Result<()> {
     session.refresh_runtime_config(next_config).await;
 
     assert_eq!(session.hooks().preview_session_start(&request).len(), 1);
+
+    // Model an overlapping refresh whose hook publication lost to a newer config Arc.
+    let stale_hooks = session.hooks().reconfigured(HooksConfig::default());
+    session.services.hooks.store(Arc::new(stale_hooks));
+    assert!(session.hooks().preview_session_start(&request).is_empty());
+    let next_config = session.get_config().await.as_ref().clone();
+    session.refresh_mcp_config(next_config).await;
+    assert_eq!(session.hooks().preview_session_start(&request).len(), 1);
     Ok(())
 }
 
@@ -2059,7 +2071,9 @@ async fn refresh_runtime_config_updates_runtime_refreshable_fields_and_keeps_ses
     std::fs::create_dir_all(&codex_home).expect("create codex home");
     std::fs::write(
         codex_home.join(CONFIG_TOML_FILE),
-        r#"[apps.calendar]
+        r#"plugin_activation_allowlist = ["notion@openai-curated-remote"]
+
+[apps.calendar]
 enabled = false
 destructive_enabled = false
 
@@ -2099,6 +2113,10 @@ disabled_tools = [
     assert_eq!(config.model, original.model);
     assert_eq!(config.notify, original.notify);
     assert_eq!(
+        config.plugin_activation_allowlist,
+        Some(vec!["notion@openai-curated-remote".to_string()])
+    );
+    assert_eq!(
         config.tool_suggest.disabled_tools,
         vec![
             ToolSuggestDisabledTool::connector("calendar"),
@@ -2110,6 +2128,10 @@ disabled_tools = [
 #[tokio::test]
 async fn refresh_mcp_config_replaces_managed_server_and_plugin_requirements() {
     let (session, _turn_context) = make_session_and_context().await;
+    let mut active_config = session.get_config().await.as_ref().clone();
+    active_config.plugin_activation_allowlist =
+        Some(vec!["notion@openai-curated-remote".to_string()]);
+    session.refresh_runtime_config(active_config).await;
     let server = serde_json::from_value::<McpServerConfig>(json!({
         "url": "https://example.com/mcp",
         "enabled": true
@@ -2130,6 +2152,7 @@ async fn refresh_mcp_config_replaces_managed_server_and_plugin_requirements() {
     )]);
 
     let mut next_config = session.get_config().await.as_ref().clone();
+    next_config.plugin_activation_allowlist = None;
     next_config.mcp_servers = codex_config::Constrained::normalized(
         HashMap::from([("beta".to_string(), server.clone())]),
         |mut servers: HashMap<String, McpServerConfig>| {
@@ -2156,6 +2179,10 @@ async fn refresh_mcp_config_replaces_managed_server_and_plugin_requirements() {
     session.refresh_mcp_config(next_config).await;
 
     let config = session.get_config().await;
+    assert_eq!(
+        config.plugin_activation_allowlist,
+        Some(vec!["notion@openai-curated-remote".to_string()])
+    );
     let mut managed_servers = config.mcp_servers.clone();
     managed_servers
         .set(HashMap::from([

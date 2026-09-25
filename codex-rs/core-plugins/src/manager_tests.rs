@@ -3014,6 +3014,72 @@ enabled = false"#,
 }
 
 #[tokio::test]
+async fn activation_allowlist_filters_remote_bundles_and_separates_cache_entries() {
+    let codex_home = TempDir::new().unwrap();
+    let cache_root = codex_home
+        .path()
+        .join("plugins/cache/openai-curated-remote");
+    for name in ["sample", "other"] {
+        write_plugin(&cache_root, &format!("{name}/local"), name);
+        write_file(
+            &cache_root.join(format!("{name}/local/.app.json")),
+            &format!(r#"{{"apps":{{"{name}":{{"id":"connector_{name}"}}}}}}"#),
+        );
+    }
+    write_file(
+        &codex_home.path().join(CONFIG_TOML_FILE),
+        "[features]\nplugins = true\nremote_plugin = true\napps = true\n",
+    );
+    let config = load_config(codex_home.path(), codex_home.path()).await;
+    let manager = test_plugins_manager_with_options(
+        codex_home.path().to_path_buf(),
+        Some(Product::Codex),
+        Some(AuthMode::Chatgpt),
+    );
+    manager.write_remote_installed_plugins_cache(vec![
+        remote_installed_plugin("sample"),
+        remote_installed_plugin("other"),
+    ]);
+
+    let none = config
+        .clone()
+        .with_plugin_activation_allowlist(Some(Vec::new()));
+    let sample = config
+        .clone()
+        .with_plugin_activation_allowlist(Some(vec!["sample@openai-curated-remote".to_string()]));
+    let other_marketplace = config
+        .clone()
+        .with_plugin_activation_allowlist(Some(vec!["sample@other-marketplace".to_string()]));
+    let all = manager.plugins_for_config(&config).await;
+    assert_eq!(all.capability_summaries().len(), 2);
+    assert_eq!(
+        manager.plugins_for_config(&none).await,
+        PluginLoadOutcome::default()
+    );
+    assert_eq!(
+        manager.plugins_for_config(&other_marketplace).await,
+        PluginLoadOutcome::default()
+    );
+
+    let selected = manager.plugins_for_config(&sample).await;
+    assert_eq!(
+        selected
+            .capability_summaries()
+            .iter()
+            .map(|summary| summary.config_name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["sample@openai-curated-remote"]
+    );
+    assert_eq!(selected.effective_plugin_skill_roots().len(), 1);
+    assert_eq!(selected.effective_apps().len(), 1);
+    assert_eq!(
+        manager.plugins_for_config(&none).await,
+        PluginLoadOutcome::default()
+    );
+    assert_eq!(manager.plugins_for_config(&config).await, all);
+}
+
+#[tokio::test]
 async fn skill_roots_resolve_remote_plugin_identity_from_authoritative_source() {
     let mut duplicate_plugin = remote_installed_plugin("sample");
     duplicate_plugin.id = "plugins~Plugin_duplicate".to_string();
@@ -3157,6 +3223,7 @@ fn loaded_plugins_cache_evicts_least_recently_used_configuration() {
                     mcp_servers: HashMap::new(),
                 },
             )]),
+            plugin_activation_allowlist: None,
             skill_config_rules: SkillConfigRules::default(),
             remote_global_catalog_active: false,
             auth_identity: None,
@@ -3201,6 +3268,7 @@ fn loaded_plugins_cache_invalidation_rejects_stale_load_completion() {
     let manager = test_plugins_manager(codex_home.path().to_path_buf());
     let cache_key = PluginLoadCacheKey {
         configured_plugins: HashMap::new(),
+        plugin_activation_allowlist: None,
         skill_config_rules: SkillConfigRules::default(),
         remote_global_catalog_active: false,
         auth_identity: None,
@@ -6987,6 +7055,7 @@ async fn load_plugins_uses_project_config_files() {
         &stack,
         crate::remote_plugin_id_resolver::RemoteInstalledPluginsSnapshot::default(),
         &PluginStore::new(codex_home.path().to_path_buf()),
+        /*plugin_activation_allowlist*/ None,
         /*plugin_skill_snapshots*/ None,
         Some(Product::Codex),
         /*remote_global_catalog_active*/ false,

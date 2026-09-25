@@ -376,6 +376,7 @@ async fn installed_agent_plugin_uses_isolated_data_root_for_stdio_mcp() {
         &stack,
         RemoteInstalledPluginsSnapshot::default(),
         &store,
+        /*plugin_activation_allowlist*/ None,
         /*plugin_skill_snapshots*/ None,
         Some(Product::Codex),
         /*remote_global_catalog_active*/ false,
@@ -586,6 +587,7 @@ enabled = true
         &stack,
         RemoteInstalledPluginsSnapshot::default(),
         &store,
+        /*plugin_activation_allowlist*/ None,
         /*plugin_skill_snapshots*/ None,
         Some(Product::Codex),
         /*remote_global_catalog_active*/ false,
@@ -596,6 +598,7 @@ enabled = true
         &stack,
         HashMap::new(),
         &store,
+        /*plugin_activation_allowlist*/ None,
         /*remote_global_catalog_active*/ false,
         PluginLoadScope::HooksOnly,
     )
@@ -617,6 +620,41 @@ enabled = true
             .collect::<Vec<_>>()
     };
     assert_eq!(validation_state(&hooks_only), validation_state(&full));
+
+    let selected = HashSet::from(["valid@test".to_string()]);
+    let selected_full = load_plugins_from_layer_stack(
+        &stack,
+        RemoteInstalledPluginsSnapshot::default(),
+        &store,
+        Some(&selected),
+        /*plugin_skill_snapshots*/ None,
+        Some(Product::Codex),
+        /*remote_global_catalog_active*/ false,
+        test_skill_root_loader().as_ref(),
+    )
+    .await;
+    let selected_hooks = load_plugins_from_layer_stack_with_scope(
+        &stack,
+        HashMap::new(),
+        &store,
+        Some(&selected),
+        /*remote_global_catalog_active*/ false,
+        PluginLoadScope::HooksOnly,
+    )
+    .await;
+    assert_eq!(
+        selected_full,
+        vec![
+            full.iter()
+                .find(|plugin| plugin.config_name == "valid@test")
+                .expect("selected plugin should be loaded")
+                .clone()
+        ]
+    );
+    assert_eq!(
+        validation_state(&selected_hooks),
+        validation_state(&selected_full)
+    );
 
     let full_valid = full
         .iter()

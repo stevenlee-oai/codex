@@ -1697,6 +1697,55 @@ async fn read_materializes_default_allow_login_shell() {
 }
 
 #[tokio::test]
+async fn plugin_activation_allowlist_round_trips_through_config_write_and_read() -> Result<()> {
+    let tmp = tempdir()?;
+    let path = tmp.path().join(CONFIG_TOML_FILE);
+    std::fs::write(&path, "")?;
+    let service = ConfigManager::without_managed_config_for_tests(tmp.path().to_path_buf());
+    service
+        .batch_write(ConfigBatchWriteParams {
+            edits: vec![codex_app_server_protocol::ConfigEdit {
+                key_path: "plugin_activation_allowlist".to_string(),
+                value: serde_json::json!(["notion@openai-curated-remote"]),
+                merge_strategy: MergeStrategy::Replace,
+            }],
+            file_path: Some(path.display().to_string()),
+            expected_version: None,
+            reload_user_config: true,
+        })
+        .await?;
+    let response = service
+        .read(ConfigReadParams {
+            include_layers: false,
+            cwd: None,
+        })
+        .await?;
+    assert_eq!(
+        response
+            .config
+            .additional
+            .get("plugin_activation_allowlist"),
+        Some(&serde_json::json!(["notion@openai-curated-remote"]))
+    );
+
+    let error = service
+        .write_value(ConfigValueWriteParams {
+            file_path: Some(path.display().to_string()),
+            key_path: "plugin_activation_allowlist".to_string(),
+            value: serde_json::json!(["notion"]),
+            merge_strategy: MergeStrategy::Replace,
+            expected_version: None,
+        })
+        .await
+        .expect_err("invalid plugin ID must not be persisted");
+    assert_eq!(
+        error.write_error_code(),
+        Some(ConfigWriteErrorCode::ConfigValidationError)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn write_value_allows_unmanaged_setting_with_exact_requirement() {
     let tmp = tempdir().expect("tempdir");
     let path = tmp.path().join(CONFIG_TOML_FILE);

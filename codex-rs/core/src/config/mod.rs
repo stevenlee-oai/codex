@@ -95,6 +95,7 @@ use codex_model_provider_info::OLLAMA_CHAT_PROVIDER_REMOVED_ERROR;
 use codex_model_provider_info::built_in_model_providers;
 use codex_model_provider_info::merge_configured_model_providers;
 use codex_models_manager::ModelsManagerConfig;
+use codex_plugin::PluginId;
 use codex_prompts::ResolvedModelMessages;
 use codex_protocol::config_types::AltScreenMode;
 use codex_protocol::config_types::AutoCompactTokenLimitScope;
@@ -607,6 +608,9 @@ pub struct Config {
     /// Provenance for how this [`Config`] was derived (merged layers + enforced
     /// requirements).
     pub config_layer_stack: ConfigLayerStack,
+
+    /// Exact installed plugin IDs eligible to activate; `None` preserves account defaults.
+    pub plugin_activation_allowlist: Option<Vec<String>>,
 
     /// Warnings collected during config load that should be shown on startup.
     pub startup_warnings: Vec<String>,
@@ -1677,6 +1681,7 @@ impl Config {
             self.chatgpt_base_url.clone(),
             self.http_client_factory(),
         )
+        .with_plugin_activation_allowlist(self.plugin_activation_allowlist.clone())
     }
 
     /// Applies managed MCP requirements to servers supplied by one plugin.
@@ -3222,6 +3227,13 @@ impl Config {
             config_layer_stack.requirements(),
             &mut startup_warnings,
         );
+        if let Some(plugin_ids) = cfg.plugin_activation_allowlist.as_ref() {
+            for plugin_id in plugin_ids {
+                PluginId::parse(plugin_id).map_err(|err| {
+                    std::io::Error::new(std::io::ErrorKind::InvalidInput, err)
+                })?;
+            }
+        }
         // Destructure every field to ensure ConfigRequirements additions are
         // either applied above or handled while constructing the final Config.
         let ConfigRequirements {
@@ -4292,6 +4304,7 @@ impl Config {
             sqlite: codex_state::SqliteConfig::from_sqlite_home(sqlite_home),
             log_dir,
             config_layer_stack,
+            plugin_activation_allowlist: cfg.plugin_activation_allowlist.clone(),
             history,
             ephemeral: ephemeral.unwrap_or_default(),
             extra_config: None,

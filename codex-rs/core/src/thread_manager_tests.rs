@@ -1759,7 +1759,7 @@ async fn start_thread_seeds_extension_data_for_mcp_and_lifecycle_contributors() 
             ("selected-a".to_string(), SessionSource::Exec),
             ("selected-b".to_string(), second_session_source.clone()),
             ("selected-a".to_string(), SessionSource::Exec),
-            ("selected-b".to_string(), second_session_source),
+            ("selected-b".to_string(), second_session_source.clone()),
         ]
     );
     let selected_servers = |config: &codex_mcp::McpConfig| {
@@ -1826,6 +1826,34 @@ async fn start_thread_seeds_extension_data_for_mcp_and_lifecycle_contributors() 
             usize::from(disabled_plugin_ids.is_empty())
         );
     }
+
+    let mut only_first_plugin = config.clone();
+    only_first_plugin.plugin_activation_allowlist = Some(vec!["selected-a".to_string()]);
+    let blocked_second = second_session
+        .services
+        .mcp_manager
+        .runtime_config_for_step(
+            &only_first_plugin,
+            &second_session.services.mcp_thread_init,
+            &second_session.services.thread_extension_data,
+            McpThreadIdentity {
+                auth_changed: false,
+                session_source: &second_session_source,
+                originator: &second_originator,
+                disabled_plugin_ids: &[],
+                environments: McpEnvironmentScope::Selected(
+                    &second_session.services.turn_environments.selections(),
+                ),
+            },
+            /*ready_selected_capability_roots*/ &[],
+            /*executor_capability_discovery*/ None,
+        )
+        .await;
+    assert_eq!(
+        blocked_second.selected_plugins.disabled_plugin_roots,
+        vec!["selected-b".to_string()]
+    );
+    assert!(selected_servers(&blocked_second.config).is_empty());
 }
 
 #[tokio::test]

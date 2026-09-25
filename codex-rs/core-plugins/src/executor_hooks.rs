@@ -28,11 +28,19 @@ use crate::manifest::parse_plugin_manifest_uri;
 /// hooks from the bundled cleanup allowlist and the remote Browser plugin.
 pub fn executor_plugin_hook_sources<'a>(
     snapshot: &ExecutorCapabilityDiscoverySnapshot,
+    plugin_activation_allowlist: Option<&[String]>,
     lookup_enabled_tool: impl Fn(&str, &str) -> Option<&'a ToolInfo>,
 ) -> Vec<ExecutorPluginHookSource> {
     let mut sources = Vec::new();
 
     for entry in snapshot.roots() {
+        if plugin_activation_allowlist.is_some_and(|plugin_ids| {
+            !plugin_ids
+                .iter()
+                .any(|plugin_id| plugin_id == &entry.selected_root.id)
+        }) {
+            continue;
+        }
         let Ok(plugin_id) = PluginId::parse(&entry.selected_root.id) else {
             continue;
         };

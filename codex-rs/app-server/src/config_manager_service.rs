@@ -738,6 +738,11 @@ fn toml_value_to_value(value: &TomlValue) -> anyhow::Result<toml_edit::Value> {
 
 fn validate_config(value: &TomlValue) -> anyhow::Result<()> {
     let config: ConfigToml = value.clone().try_into()?;
+    if let Some(plugin_ids) = config.plugin_activation_allowlist.as_ref() {
+        for plugin_id in plugin_ids {
+            codex_plugin::PluginId::parse(plugin_id)?;
+        }
+    }
     if config.approval_policy == Some(AskForApproval::UnlessTrusted) {
         anyhow::bail!(
             "approval_policy = \"untrusted\" is no longer supported; remove this setting"

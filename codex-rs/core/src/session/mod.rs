@@ -2066,6 +2066,7 @@ impl Session {
                 .with_user_layer_from(&next_config.config_layer_stack);
             config.tool_suggest =
                 resolve_tool_suggest_config_from_layer_stack(&config.config_layer_stack);
+            config.plugin_activation_allowlist = next_config.plugin_activation_allowlist.clone();
             config.mcp_servers = next_config.mcp_servers.clone();
             config.mcp_optional_startup_grace = next_config.mcp_optional_startup_grace;
             config.mcp_oauth_credentials_store_mode = next_config.mcp_oauth_credentials_store_mode;
@@ -2139,45 +2140,51 @@ impl Session {
     }
 
     pub(crate) async fn refresh_mcp_config(&self, next_config: Config) {
-        let mut state = self.state.lock().await;
-        let mut config = (*state.session_configuration.original_config_do_not_use).clone();
-        config.config_layer_stack = next_config
-            .config_layer_stack
-            .with_user_layer_from(&config.config_layer_stack);
-        config.mcp_servers = next_config.mcp_servers;
-        config.mcp_optional_startup_grace = next_config.mcp_optional_startup_grace;
-        config.mcp_oauth_credentials_store_mode = next_config.mcp_oauth_credentials_store_mode;
-        if let Err(err) = config.features.set_enabled(
-            Feature::Mcp20260728,
-            next_config.features.enabled(Feature::Mcp20260728),
-        ) {
-            warn!("failed to refresh MCP protocol config: {err}");
-        }
-        if let Err(err) = config.features.set_enabled(
-            Feature::CodexAppsMcp20260728,
-            next_config.features.enabled(Feature::CodexAppsMcp20260728),
-        ) {
-            warn!("failed to refresh Codex Apps MCP protocol config: {err}");
-        }
-        if let Err(err) = config.features.set_enabled(
-            Feature::SecretAuthStorage,
-            next_config.features.enabled(Feature::SecretAuthStorage),
-        ) {
-            warn!("failed to refresh MCP auth storage config: {err}");
-        }
-        if let Err(err) = config.features.set_enabled(
-            Feature::McpOAuthRefreshCoordination,
-            next_config
-                .features
-                .enabled(Feature::McpOAuthRefreshCoordination),
-        ) {
-            warn!("failed to refresh MCP OAuth coordination config: {err}");
-        }
-        state.session_configuration.original_config_do_not_use = Arc::new(config);
-        self.services.mcp_runtime.invalidate_resource_caches();
-        self.mark_mcp_runtime_dirty();
-        drop(state);
+        let config = {
+            let mut state = self.state.lock().await;
+            let mut config = (*state.session_configuration.original_config_do_not_use).clone();
+            config.config_layer_stack = next_config
+                .config_layer_stack
+                .with_user_layer_from(&config.config_layer_stack);
+            config.mcp_servers = next_config.mcp_servers;
+            config.mcp_optional_startup_grace = next_config.mcp_optional_startup_grace;
+            config.mcp_oauth_credentials_store_mode = next_config.mcp_oauth_credentials_store_mode;
+            if let Err(err) = config.features.set_enabled(
+                Feature::Mcp20260728,
+                next_config.features.enabled(Feature::Mcp20260728),
+            ) {
+                warn!("failed to refresh MCP protocol config: {err}");
+            }
+            if let Err(err) = config.features.set_enabled(
+                Feature::CodexAppsMcp20260728,
+                next_config.features.enabled(Feature::CodexAppsMcp20260728),
+            ) {
+                warn!("failed to refresh Codex Apps MCP protocol config: {err}");
+            }
+            if let Err(err) = config.features.set_enabled(
+                Feature::SecretAuthStorage,
+                next_config.features.enabled(Feature::SecretAuthStorage),
+            ) {
+                warn!("failed to refresh MCP auth storage config: {err}");
+            }
+            if let Err(err) = config.features.set_enabled(
+                Feature::McpOAuthRefreshCoordination,
+                next_config
+                    .features
+                    .enabled(Feature::McpOAuthRefreshCoordination),
+            ) {
+                warn!("failed to refresh MCP OAuth coordination config: {err}");
+            }
+            let config = Arc::new(config);
+            state.session_configuration.original_config_do_not_use = Arc::clone(&config);
+            self.services.mcp_runtime.invalidate_resource_caches();
+            self.mark_mcp_runtime_dirty();
+            config
+        };
         self.schedule_mcp_prewarm();
+        // An overlapping full config refresh may have been superseded by this Arc.
+        // Rebuild from the preserved active plugin policy so its hooks cannot stay stale.
+        self.refresh_hooks(config).await;
     }
 
     fn emit_config_changed_contributors(
@@ -2268,6 +2275,29 @@ impl Session {
                 };
                 config.config_layer_stack = config_layer_stack;
             }
+            let effective_config: codex_config::config_toml::ConfigToml =
+                match config.config_layer_stack.effective_config().try_into() {
+                    Ok(config_toml) => config_toml,
+                    Err(err) => {
+                        warn!(
+                            "failed to parse plugin activation config while reloading layer: {err}"
+                        );
+                        return;
+                    }
+                };
+            if effective_config
+                .plugin_activation_allowlist
+                .as_ref()
+                .is_some_and(|plugin_ids| {
+                    plugin_ids
+                        .iter()
+                        .any(|plugin_id| codex_plugin::PluginId::parse(plugin_id).is_err())
+                })
+            {
+                warn!("invalid plugin activation ID while reloading layer");
+                return;
+            }
+            config.plugin_activation_allowlist = effective_config.plugin_activation_allowlist;
             config.tool_suggest =
                 resolve_tool_suggest_config_from_layer_stack(&config.config_layer_stack);
             config

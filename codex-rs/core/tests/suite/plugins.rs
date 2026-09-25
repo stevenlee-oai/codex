@@ -999,6 +999,60 @@ async fn legacy_plugin_skill_prompt_remains_complete() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugin_activation_allowlist_limits_skills_in_agent_turn() -> Result<()> {
+    skip_if_no_network!(Ok(()));
+    let server = start_mock_server().await;
+    let response = mount_sse_once(
+        &server,
+        sse(vec![ev_response_created("resp1"), ev_completed("resp1")]),
+    )
+    .await;
+    let home = Arc::new(TempDir::new()?);
+    write_plugin_skill_plugin(home.as_ref());
+    let other_root = home.path().join("plugins/cache/test/other/local");
+    std::fs::create_dir_all(other_root.join(".codex-plugin"))?;
+    std::fs::create_dir_all(other_root.join("skills/other-search"))?;
+    std::fs::write(
+        other_root.join(".codex-plugin/plugin.json"),
+        r#"{"name":"other"}"#,
+    )?;
+    std::fs::write(
+        other_root.join("skills/other-search/SKILL.md"),
+        "---\nname: other-search\ndescription: other plugin skill\n---\n",
+    )?;
+    let config_path = home.path().join("config.toml");
+    let config = std::fs::read_to_string(&config_path)?;
+    std::fs::write(
+        &config_path,
+        format!(
+            "plugin_activation_allowlist = [\"sample@test\"]\n{config}\n[plugins.\"other@test\"]\nenabled = true\n"
+        ),
+    )?;
+    let mut builder = test_codex()
+        .with_home(home)
+        .with_extensions(skills_extensions());
+    let test = builder.build_with_auto_env(&server).await?;
+    test.codex
+        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+            text: "List available skills.".to_string(),
+            text_elements: Vec::new(),
+        }]))
+        .await?;
+    wait_for_event(&test.codex, |event| {
+        matches!(event, EventMsg::TurnComplete(_))
+    })
+    .await;
+
+    let developer_text = response
+        .single_request()
+        .message_input_texts("developer")
+        .join("\n");
+    assert!(developer_text.contains("sample:sample-search"));
+    assert!(!developer_text.contains("other:other-search"));
+    Ok(())
+}
+
 #[test_case(true, true, (true, false); "enabled remote supersedes bundled")]
 #[test_case(false, true, (false, false); "disabled remote does not reactivate bundled")]
 #[test_case(true, false, (false, true); "missing remote bundle preserves bundled")]

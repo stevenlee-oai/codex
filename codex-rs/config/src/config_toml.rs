@@ -482,6 +482,10 @@ pub struct ConfigToml {
     #[serde(default)]
     pub plugins: HashMap<String, PluginConfig>,
 
+    /// Exact `<plugin>@<marketplace>` IDs whose installed capabilities may load.
+    /// Unset leaves all enabled plugins eligible; an empty list loads none.
+    pub plugin_activation_allowlist: Option<Vec<String>>,
+
     /// User-level marketplace entries keyed by marketplace name.
     #[serde(default)]
     pub marketplaces: HashMap<String, MarketplaceConfig>,

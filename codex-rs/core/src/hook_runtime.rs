@@ -327,29 +327,37 @@ fn executor_hook_sources_for_step(step_context: &StepContext) -> Vec<ExecutorPlu
         .map(|snapshot| {
             let app_tool_policy =
                 AppToolPolicyEvaluator::new(&step_context.mcp.config().config_layer_stack);
-            executor_plugin_hook_sources(snapshot, |server, tool| {
+            executor_plugin_hook_sources(
+                snapshot,
                 step_context
-                    .mcp
-                    .tool_info(server, tool)
-                    .filter(|tool_info| {
-                        if server != CODEX_APPS_MCP_SERVER_NAME {
-                            return true;
-                        }
-                        let annotations = tool_info.tool.annotations.as_ref();
-                        app_tool_policy
-                            .policy(AppToolPolicyInput {
-                                connector_id: tool_info.connector_id.as_deref(),
-                                link_id: None,
-                                tool_name: &tool_info.tool.name,
-                                tool_title: tool_info.tool.title.as_deref(),
-                                destructive_hint: annotations
-                                    .and_then(|annotations| annotations.destructive_hint),
-                                open_world_hint: annotations
-                                    .and_then(|annotations| annotations.open_world_hint),
-                            })
-                            .enabled
-                    })
-            })
+                    .turn
+                    .config
+                    .plugin_activation_allowlist
+                    .as_deref(),
+                |server, tool| {
+                    step_context
+                        .mcp
+                        .tool_info(server, tool)
+                        .filter(|tool_info| {
+                            if server != CODEX_APPS_MCP_SERVER_NAME {
+                                return true;
+                            }
+                            let annotations = tool_info.tool.annotations.as_ref();
+                            app_tool_policy
+                                .policy(AppToolPolicyInput {
+                                    connector_id: tool_info.connector_id.as_deref(),
+                                    link_id: None,
+                                    tool_name: &tool_info.tool.name,
+                                    tool_title: tool_info.tool.title.as_deref(),
+                                    destructive_hint: annotations
+                                        .and_then(|annotations| annotations.destructive_hint),
+                                    open_world_hint: annotations
+                                        .and_then(|annotations| annotations.open_world_hint),
+                                })
+                                .enabled
+                        })
+                },
+            )
             .into_iter()
             .filter(|source| {
                 !step_context

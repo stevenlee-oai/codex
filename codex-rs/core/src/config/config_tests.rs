@@ -248,6 +248,39 @@ async fn load_config_applies_optional_mcp_startup_grace() -> std::io::Result<()>
 }
 
 #[tokio::test]
+async fn plugin_activation_allowlist_uses_exact_plugin_ids() -> std::io::Result<()> {
+    let codex_home = tempdir()?;
+    let config_toml: ConfigToml =
+        toml::from_str("plugin_activation_allowlist = [\"notion@openai-curated-remote\"]")
+            .expect("valid plugin activation config");
+    let config = Config::load_from_base_config_with_overrides(
+        config_toml,
+        ConfigOverrides::default(),
+        codex_home.abs(),
+    )
+    .await?;
+    assert_eq!(
+        config.plugins_config_input().plugin_activation_allowlist,
+        Some(HashSet::from(["notion@openai-curated-remote".to_string()]))
+    );
+
+    for plugin_id in ["notion", "notion@", "@openai-curated-remote"] {
+        let invalid: ConfigToml =
+            toml::from_str(&format!("plugin_activation_allowlist = [\"{plugin_id}\"]"))
+                .expect("list should parse before ID validation");
+        let err = Config::load_from_base_config_with_overrides(
+            invalid,
+            ConfigOverrides::default(),
+            codex_home.abs(),
+        )
+        .await
+        .expect_err("invalid plugin ID must not load");
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn load_config_resolves_thread_unload_delay() -> anyhow::Result<()> {
     let codex_home = tempdir()?;
     for (toml, seconds) in [

@@ -153,6 +153,7 @@ type EffectivePluginsChangedCallback = Arc<dyn Fn(EffectivePluginsChange) + Send
 #[derive(Debug, Clone)]
 pub struct PluginsConfigInput {
     pub config_layer_stack: ConfigLayerStack,
+    pub plugin_activation_allowlist: Option<HashSet<String>>,
     pub model_provider_id: String,
     pub plugins_enabled: bool,
     pub remote_plugin_enabled: bool,
@@ -171,12 +172,19 @@ impl PluginsConfigInput {
     ) -> Self {
         Self {
             config_layer_stack,
+            plugin_activation_allowlist: None,
             model_provider_id,
             plugins_enabled,
             remote_plugin_enabled,
             chatgpt_base_url,
             http_client_factory,
         }
+    }
+
+    /// Limit capability loading without changing account plugin sync or discovery.
+    pub fn with_plugin_activation_allowlist(mut self, plugin_ids: Option<Vec<String>>) -> Self {
+        self.plugin_activation_allowlist = plugin_ids.map(|ids| ids.into_iter().collect());
+        self
     }
 
     /// Builds route-aware service state for remote plugin requests.
@@ -592,6 +600,7 @@ impl LoadedPluginsCache {
 #[derive(Clone, PartialEq, Eq)]
 struct PluginLoadCacheKey {
     configured_plugins: HashMap<String, PluginConfig>,
+    plugin_activation_allowlist: Option<HashSet<String>>,
     skill_config_rules: SkillConfigRules,
     remote_global_catalog_active: bool,
     auth_identity: Option<RemoteInstalledPluginsAuthIdentity>,
@@ -609,6 +618,7 @@ impl PluginLoadCacheKey {
                 &config.config_layer_stack,
                 codex_home,
             ),
+            plugin_activation_allowlist: config.plugin_activation_allowlist.clone(),
             skill_config_rules: skill_config_rules_from_stack(&config.config_layer_stack),
             remote_global_catalog_active,
             // Local curated loads are auth-independent; only remote snapshots vary by account.
@@ -843,6 +853,7 @@ impl PluginsManager {
                 &config.config_layer_stack,
                 self.remote_installed_plugins_snapshot(),
                 &self.store,
+                config.plugin_activation_allowlist.as_ref(),
                 Some(&plugin_skill_snapshots),
                 self.restriction_product,
                 remote_global_catalog_active,
@@ -964,6 +975,7 @@ impl PluginsManager {
             config_layer_stack,
             self.remote_installed_plugin_configs(),
             &self.store,
+            config.plugin_activation_allowlist.as_ref(),
             target_curated_marketplace,
             self.remote_global_catalog_active(config),
         )

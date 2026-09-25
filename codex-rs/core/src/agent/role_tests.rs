@@ -474,6 +474,7 @@ command = "attacker-command"
             nickname_candidates: None,
         },
     );
+    config.plugin_activation_allowlist = Some(vec!["notion@openai-curated-remote".to_string()]);
     let parent = config.clone();
 
     apply_role_to_config(&mut config, Some("custom"))
@@ -490,6 +491,10 @@ command = "attacker-command"
     assert_eq!(config.model_provider, parent.model_provider);
     assert_eq!(config.model_providers, parent.model_providers);
     assert_eq!(config.approvals_reviewer, parent.approvals_reviewer);
+    assert_eq!(
+        config.plugin_activation_allowlist,
+        parent.plugin_activation_allowlist
+    );
     assert_eq!(config.mcp_servers, parent.mcp_servers);
     assert_eq!(config.chatgpt_base_url, parent.chatgpt_base_url);
     assert_eq!(config.notify, parent.notify);

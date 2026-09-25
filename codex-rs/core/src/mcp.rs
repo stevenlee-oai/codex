@@ -189,6 +189,14 @@ impl McpManager {
         disabled_plugin_ids: &[String],
     ) -> McpRuntimeProjection {
         let config = context.config();
+        let plugin_activation_allowed = |plugin_id: &str| {
+            config
+                .plugin_activation_allowlist
+                .as_ref()
+                .is_none_or(|plugin_ids| {
+                    plugin_ids.iter().any(|allowed_id| allowed_id == plugin_id)
+                })
+        };
         let mut selected_plugin_available = false;
         let mut selected_plugin_connector_sources = Vec::new();
         let mut selected_plugin_registrations = Vec::new();
@@ -241,7 +249,8 @@ impl McpManager {
                         overlays.push(OrderedMcpOverlay::Set(Box::new(registration)));
                     }
                     McpServerContribution::SelectedPlugin { ref plugin_id, .. }
-                        if disabled_plugin_ids.contains(plugin_id) => {}
+                        if disabled_plugin_ids.contains(plugin_id)
+                            || !plugin_activation_allowed(plugin_id) => {}
                     McpServerContribution::SelectedPlugin {
                         name,
                         plugin_id,
@@ -257,8 +266,12 @@ impl McpManager {
                         ),
                     ),
                     McpServerContribution::SelectedPluginPackage {
-                        selected_root_id, ..
-                    } if !config.features.enabled(Feature::Plugins) => {
+                        selected_root_id,
+                        ref plugin_id,
+                        ..
+                    } if !config.features.enabled(Feature::Plugins)
+                        || !plugin_activation_allowed(plugin_id) =>
+                    {
                         disabled_plugin_roots.push(selected_root_id);
                     }
                     McpServerContribution::SelectedPluginPackage {

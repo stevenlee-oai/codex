@@ -133,6 +133,7 @@ pub(crate) async fn load_plugins_from_layer_stack(
     config_layer_stack: &ConfigLayerStack,
     remote_installed_plugins_snapshot: RemoteInstalledPluginsSnapshot,
     store: &PluginStore,
+    plugin_activation_allowlist: Option<&HashSet<String>>,
     plugin_skill_snapshots: Option<&SkillRootSnapshots<PluginSkillRoot>>,
     restriction_product: Option<Product>,
     remote_global_catalog_active: bool,
@@ -147,6 +148,7 @@ pub(crate) async fn load_plugins_from_layer_stack(
         config_layer_stack,
         extra_plugins,
         store,
+        plugin_activation_allowlist,
         remote_global_catalog_active,
         PluginLoadScope::AllCapabilities {
             restriction_product,
@@ -163,15 +165,20 @@ async fn load_plugins_from_layer_stack_with_scope(
     config_layer_stack: &ConfigLayerStack,
     extra_plugins: HashMap<String, PluginConfig>,
     store: &PluginStore,
+    plugin_activation_allowlist: Option<&HashSet<String>>,
     remote_global_catalog_active: bool,
     scope: PluginLoadScope<'_>,
 ) -> Vec<LoadedPlugin<McpServerConfig>> {
-    let configured_plugins = merge_configured_plugins_with_remote_installed(
+    let mut configured_plugins = merge_configured_plugins_with_remote_installed(
         configured_plugins_from_stack(config_layer_stack, store.codex_home().as_path()),
         extra_plugins,
         store,
         remote_global_catalog_active,
     );
+    // Keep account sync/discovery intact, but do not parse capabilities for unselected bundles.
+    if let Some(plugin_ids) = plugin_activation_allowlist {
+        configured_plugins.retain(|plugin_id, _| plugin_ids.contains(plugin_id));
+    }
     let mut configured_plugins: Vec<_> = configured_plugins.into_iter().collect();
     configured_plugins.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
 
@@ -202,6 +209,7 @@ pub async fn load_plugin_hooks_from_layer_stack(
     config_layer_stack: &ConfigLayerStack,
     extra_plugins: HashMap<String, PluginConfig>,
     store: &PluginStore,
+    plugin_activation_allowlist: Option<&HashSet<String>>,
     target_curated_marketplace: TargetCuratedMarketplace,
     remote_global_catalog_active: bool,
 ) -> PluginHookLoadOutcome {
@@ -209,6 +217,7 @@ pub async fn load_plugin_hooks_from_layer_stack(
         config_layer_stack,
         extra_plugins,
         store,
+        plugin_activation_allowlist,
         remote_global_catalog_active,
         PluginLoadScope::HooksOnly,
     )
